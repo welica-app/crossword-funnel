@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Ask the data</title>
+<style>
+body{font:17px/1.5 system-ui,Segoe UI,Arial,sans-serif;color:#23272b;background:#fff;margin:0}main{max-width:900px;margin:auto;padding:26px 20px 80px}
+h1{font-size:32px;margin:0 0 6px}h2{font-size:22px;margin:36px 0 8px}p,ul{margin:8px 0}code,textarea{font-family:Consolas,Menlo,"DejaVu Sans Mono",monospace;font-size:15px}
+table{border-collapse:collapse;margin:10px 0}th,td{border:1px solid #c9ced3;padding:4px 12px;text-align:left}th{background:#eef0f2}td.n{text-align:right}
+textarea{width:100%;box-sizing:border-box;height:250px;padding:12px;border:2px solid #44506b;border-radius:6px;line-height:1.45}
+button{font:inherit;padding:7px 16px;border:1px solid #44506b;border-radius:6px;background:#fff;color:#2c3752;cursor:pointer;margin:0 6px 8px 0}button.go{background:#2c3752;color:#fff;font-weight:600}
+.msg{border-left:5px solid #b3541e;background:#fbf0e8;padding:9px 14px;margin:10px 0}.pair{display:flex;gap:36px;flex-wrap:wrap}.pair>div{flex:1;min-width:330px}
+label{display:grid;grid-template-columns:1fr 120px;gap:12px;align-items:center;margin:6px 0;max-width:620px}input{font:inherit;padding:5px 9px;border:1px solid #8a929a;border-radius:5px;background:#fff8d8}
+select{font:inherit;max-width:100%;padding:4px}.small{font-size:15px;color:#50585f}
+</style></head><body><main>
+<h1>Ask the data</h1>
+<p>Two tables, 7,000 people, and a box for your questions in SQL. Everything stays on your computer.</p>
+
+<h2>The two tables</h2>
+<div class="pair"><div><p><b>people</b>: one row for each person</p><ul>
+<li><code>person</code>: a number for the person</li><li><code>month</code>: February or April</li><li><code>weekday</code>: the day of the puzzle, from Mon to Sun</li><li><code>finished</code>: yes or no</li><li><code>last_second</code>: when the app last saw the person, in seconds after the start</li></ul></div>
+<div><p><b>events</b>: one row for each thing that a person did</p><ul>
+<li><code>person</code>: the same number as in <code>people</code></li><li><code>action</code>: what the person did</li><li><code>second</code>: when, in seconds after the start</li></ul></div></div>
+<p>There are seven actions. Four are the steps of the puzzle, and each person has each of them at most once:<br><code>started</code>, <code>tenth_word</code>, <code>twentieth_word</code>, <code>finished</code>.</p>
+<p>The other three are things that people can do on the way, once, many times or never:<br><code>clue_list_opened</code>, <code>letters_checked</code>, <code>help_opened</code>.</p>
+<p class="small">People can open a crossword every day. For each person, these tables hold only one of them, from one day of that month. The data has 500 people for each weekday in each month. A small program made these people up.</p>
+
+<h2>Your question</h2>
+<p>Choose a query to start from. Then change one thing at a time.</p>
+<div><button data-q="first">First look</button><button data-q="steps">Steps</button><button data-q="choices">Choices</button></div>
+<textarea id="sql" spellcheck="false" aria-label="Your query"></textarea>
+<p><button class="go" id="run">Run</button> <span class="small">or Ctrl and Enter</span></p>
+<p class="small">SQL sorts names by the alphabet, so April stands above February.</p>
+<div id="msg" aria-live="polite"></div><div id="out"></div>
+<p class="small" id="oldp" hidden>Your earlier queries: <select id="old"></select></p>
+
+<h2>The share of the missing finishes</h2>
+<p><b>Missing finishes</b> are the people who finished in February, minus the people who finished in April. Here you see how many of them lie with the people who did one thing, such as opening the clue list.</p>
+<label>People who finished in February, everybody<input id="a" inputmode="numeric"></label>
+<label>People who finished in April, everybody<input id="b" inputmode="numeric"></label>
+<label>February: people who did this thing<input id="c" inputmode="numeric"></label>
+<label>February: how many of them finished<input id="d" inputmode="numeric"></label>
+<label>April: people who did this thing<input id="e" inputmode="numeric"></label>
+<label>April: how many of them finished<input id="f" inputmode="numeric"></label>
+<p><button class="go" id="sum">Work it out</button></p><div id="res" aria-live="polite"></div>
+<p class="small">A person who did two of the things belongs to both groups. So the shares of three things can add up to more than 100%. This part only does the sum. It cannot see if you typed the right counts.</p>
+</main>
+<script src="tools/sql-asm.js"></script><script src="tools/data.js"></script>
+<script>
+const $=i=>document.getElementById(i), Q={
+first:`SELECT month, COUNT(*)
+FROM people
+GROUP BY month;`,
+steps:`SELECT people.month, COUNT(*)
+FROM events
+JOIN people ON events.person = people.person
+WHERE events.action = 'started'
+GROUP BY people.month;`,
+choices:`WITH chosen AS (
+  SELECT person, COUNT(*) AS times
+  FROM events
+  WHERE action = '...'
+  GROUP BY ...
+)
+SELECT people.month, people.finished, COUNT(*)
+FROM people
+JOIN chosen ON people.person = chosen.person
+GROUP BY people.month, people.finished;`};
+let db; const fmt=v=>typeof v==='number'?v.toLocaleString('en-US',{maximumFractionDigits:2}):v===null?'NULL':String(v);
+function say(where,list){where.replaceChildren(...list.map(t=>{const d=document.createElement('div');d.className='msg';d.textContent=t;return d}))}
+function plain(e,q){const m=String(e.message||e);let x;
+ if(x=m.match(/near "(.+?)": syntax error/)) return `SQL stopped at the word ${x[1]}. The mistake is there or just before it. Look for a missing comma, bracket or quote.`;
+ if(/incomplete input|unrecognized token/.test(m)) return 'SQL reached the end and still waits for something. Look for a bracket or a quote that is opened and never closed.';
+ if(x=m.match(/ambiguous column name: (.+)/)) return `Both tables have a column ${x[1]}. Write the name of the table and a dot before it, as in people.${x[1]}.`;
+ if(x=m.match(/no such column: (.+)/)){const w=x[1].replace(/ - should.*/,'').replace(/"/g,'');return ACTIONS.includes(w)||/^(February|April|yes|no|Mon|Tue|Wed|Thu|Fri|Sat|Sun)$/.test(w)?`${w} is a value and not a column. Put single quotes around it: '${w}'.`:`There is no column ${w} at this place. Compare the spelling with the two tables. The main query sees only the columns that your named step gives it.`}
+ if(x=m.match(/no such table: (.+)/)) return `There is no table ${x[1]}. The tables are people and events.`;
+ return 'SQL says: '+m}
+const one=q=>{const r=db.exec(q);return r.length?r[0].values[0]:[]};
+function step(q){const m=q.match(/^\s*WITH\s+(\w+)\s+AS\s*\(/i);if(!m)return;let i=m[0].length,n=1;const s=i;for(;i<q.length&&n;i++){if(q[i]==='(')n++;if(q[i]===')')n--}return{name:m[1],body:q.slice(s,i-1)}}
+function guard(q,rows){const o=[],s=step(q);
+ for(const a of [...q.matchAll(/action\s*=\s*(['"])(.*?)\1/gi)].map(x=>x[2])) if(!ACTIONS.includes(a)) o.push(`No row has the action "${a}". It has to be spelt exactly as in the list above.`);
+ if(s&&!o.length){const a=s.body.match(/action\s*=\s*['"](.*?)['"]/i);
+  if(a&&!/\b(AND|OR)\b/i.test(s.body)){const n=one(`SELECT COUNT(*) FROM (${s.body})`)[0],p=one(`SELECT COUNT(DISTINCT person) FROM events WHERE action='${a[1]}'`)[0];
+   if(n!==p) o.push(`Your named step has ${n===1?'only 1 row':fmt(n)+' rows'}, but ${fmt(p)} people did this. In the step, one row should stand for one person. What do you group by?`)}}
+ if(!s&&/\bevents\b/i.test(q)&&/COUNT\(\s*\*\s*\)/i.test(q)&&/clue_list_opened|letters_checked|help_opened/.test(q)) o.push('Somebody can do this more than once. So this count is the number of times, and not the number of people. The query Choices makes one row for each person first.');
+ if(/last_time\s*-\s*(\w+\.)?last_second/i.test(q)) o.push('This takes the later time away from the earlier one, so the result is never above zero. Turn the two around.');
+ if(!rows&&!o.length) o.push('The query ran, but no row fits. Look at the words between the quotes and at the numbers.');
+ return o}
+function run(){const q=$('sql').value.trim();$('out').replaceChildren();say($('msg'),[]);
+ if(!q) return say($('msg'),['The box is empty. Choose a query to start from.']);
+ if(q.includes('...')) return say($('msg'),['There are still three dots in the query. Put your own words there.']);
+ if(!/^(--.*\n\s*)*(SELECT|WITH)\b/i.test(q)||/\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|PRAGMA)\b/i.test(q)) return say($('msg'),['This page only reads the tables. A query begins with SELECT or WITH.']);
+ let r;try{r=db.exec(q)}catch(e){return say($('msg'),[plain(e,q)])}
+ const last=r[r.length-1],V=last?last.values:[];let g=[];try{g=guard(q,V.length)}catch(e){}say($('msg'),g);
+ if(last){const t=document.createElement('table'),row=(c,k)=>{const tr=t.insertRow();c.forEach(v=>{const x=document.createElement(k);x.textContent=k==='th'?v:fmt(v);if(typeof v==='number')x.className='n';tr.append(x)})};
+  row(last.columns,'th');V.slice(0,60).forEach(v=>row(v,'td'));$('out').append(t);if(V.length>60){const p=document.createElement('p');p.textContent=`These are the first 60 of ${fmt(V.length)} rows.`;$('out').append(p)}}
+ if(![...$('old').options].some(o=>o.value===q)){$('old').prepend(new Option(q.replace(/\s+/g,' ').slice(0,95),q))}$('old').value=q;$('oldp').hidden=false}
+document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{$('sql').value=Q[b.dataset.q];say($('msg'),[]);$('out').replaceChildren()});
+$('run').onclick=run;$('sql').onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();run()}};$('old').onchange=e=>{$('sql').value=e.target.value};
+$('sum').onclick=()=>{const v=[...'abcdef'].map(i=>{const t=$(i).value.replace(/[,\s]/g,'');return /^\d+$/.test(t)?+t:NaN}),[a,b,c,d,e,f]=v,R=$('res');
+ if(v.some(isNaN)) return say(R,['Fill in all six fields with whole numbers.']);
+ if(a<=b) return say(R,['By these numbers no finishes are missing. Look at the first two fields again.']);
+ if(Math.max(...v)>3500) return say(R,['One number is above 3,500. That is more than the people in a month.']);
+ if(d>c||f>e) return say(R,['More people finished than did this thing. Look at the last four fields again.']);
+ if(d>a||f>b) return say(R,['More people finished in this group than in the whole month. Look again.']);
+ if(!c||!e) return say(R,['Nobody did this thing in one of the months. Look again.']);
+ if(f>d) return say(R,['By these numbers, more people of this group finished in April than in February. Did you take the rows with "yes", and the right month?']);
+ const s=(d-f)/(a-b)*100,k=100*Math.abs(e-c)/c,L=[[`Share of the missing finishes: ${fmt(d-f)} of ${fmt(a-b)}, or ${s.toFixed(1)}%`,'at least 80%',s>=80],[`People who did it: ${(c/35).toFixed(1)}% in February, ${(e/35).toFixed(1)}% in April`,'fewer than half in both months',c<1750&&e<1750],[`Size of the group: ${fmt(c)} and ${fmt(e)}, a difference of ${k.toFixed(1)}% of February`,'at most 10%',k<=10]];
+ const t=document.createElement('table');[['What','Target','Met?'],...L.map(x=>[x[0],x[1],x[2]?'yes':'no'])].forEach((c,i)=>{const tr=t.insertRow();c.forEach(x=>{const y=document.createElement(i?'td':'th');y.textContent=x;tr.append(y)})});R.replaceChildren(t)};
+$('sql').value=Q.first;
+if(typeof initSqlJs==='undefined'||typeof PEOPLE==='undefined') say($('msg'),['The page cannot find its folder "tools". Unpack the whole ZIP, and leave this page beside that folder.']);
+else initSqlJs().then(S=>{db=new S.Database();db.run('CREATE TABLE people(person TEXT,month TEXT,weekday TEXT,finished TEXT,last_second INTEGER);CREATE TABLE events(person TEXT,action TEXT,second INTEGER);BEGIN');
+ const id=i=>'P'+String(i+1).padStart(4,'0'),p=db.prepare('INSERT INTO people VALUES(?,?,?,?,?)'),e=db.prepare('INSERT INTO events VALUES(?,?,?)');
+ PEOPLE.forEach((x,i)=>{p.run([id(i),x[0]?'April':'February',DAYS[x[1]],x[2]?'yes':'no',x[3]]);for(let j=4;j<x.length;j+=2)e.run([id(i),ACTIONS[x[j]],x[j+1]])});p.free();e.free();db.run('COMMIT');document.body.dataset.ready='1'});
+</script></body></html>
